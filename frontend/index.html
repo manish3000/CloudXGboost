@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cloud Autoscaling Simulation Dashboard</title>
+    <meta name="description" content="Real-time cloud autoscaling simulation dashboard powered by simPy, XGBoost ML model, and condition-based rule engine." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+    <style>
+        /* ── Design System ── */
+        :root {
+            --bg-primary: #0a0e1a;
+            --bg-secondary: #111827;
+            --bg-card: rgba(17, 24, 39, 0.7);
+            --bg-glass: rgba(30, 41, 59, 0.45);
+            --border-glass: rgba(99, 117, 155, 0.25);
+            --text-primary: #f1f5f9;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --accent-blue: #3b82f6;
+            --accent-cyan: #06b6d4;
+            --accent-green: #10b981;
+            --accent-orange: #f59e0b;
+            --accent-red: #ef4444;
+            --accent-purple: #8b5cf6;
+            --accent-pink: #ec4899;
+            --gradient-1: linear-gradient(135deg, #3b82f6, #8b5cf6);
+            --gradient-2: linear-gradient(135deg, #06b6d4, #10b981);
+            --gradient-3: linear-gradient(135deg, #f59e0b, #ef4444);
+            --shadow-card: 0 8px 32px rgba(0, 0, 0, 0.3);
+            --shadow-glow: 0 0 20px rgba(59, 130, 246, 0.15);
+            --radius: 16px;
+            --radius-sm: 10px;
+            --transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* ── Layout ── */
+        .app-header {
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border-glass);
+            padding: 16px 32px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            backdrop-filter: blur(20px);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        .app-header h1 {
+            font-size: 1.3rem;
+            font-weight: 700;
+            background: var(--gradient-1);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            letter-spacing: -0.02em;
+        }
+        .header-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 14px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            letter-spacing: 0.03em;
+            text-transform: uppercase;
+        }
+        .badge-running { background: rgba(16, 185, 129, 0.15); color: var(--accent-green); border: 1px solid rgba(16,185,129,0.3); }
+        .badge-stopped { background: rgba(239, 68, 68, 0.15); color: var(--accent-red); border: 1px solid rgba(239,68,68,0.3); }
+        .badge-dot { width: 8px; height: 8px; border-radius: 50%; }
+        .badge-running .badge-dot { background: var(--accent-green); animation: pulse-dot 1.5s infinite; }
+        .badge-stopped .badge-dot { background: var(--accent-red); }
+
+        @keyframes pulse-dot {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(1.3); }
+        }
+
+        .dashboard {
+            display: grid;
+            grid-template-columns: 300px 1fr;
+            min-height: calc(100vh - 60px);
+        }
+
+        /* ── Sidebar ── */
+        .sidebar {
+            background: var(--bg-secondary);
+            border-right: 1px solid var(--border-glass);
+            padding: 24px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            overflow-y: auto;
+        }
+        .sidebar-section { display: flex; flex-direction: column; gap: 12px; }
+        .sidebar-section h3 {
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: var(--text-muted);
+        }
+
+        /* ── Buttons ── */
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 10px 18px;
+            border-radius: var(--radius-sm);
+            font-family: inherit;
+            font-size: 0.85rem;
+            font-weight: 600;
+            cursor: pointer;
+            border: none;
+            transition: var(--transition);
+            letter-spacing: 0.01em;
+        }
+        .btn:active { transform: scale(0.97); }
+        .btn-start { background: var(--gradient-2); color: #fff; }
+        .btn-start:hover { box-shadow: 0 0 20px rgba(16, 185, 129, 0.4); }
+        .btn-stop { background: var(--gradient-3); color: #fff; }
+        .btn-stop:hover { box-shadow: 0 0 20px rgba(239, 68, 68, 0.4); }
+        .btn-reset { background: rgba(100, 116, 139, 0.2); color: var(--text-secondary); border: 1px solid var(--border-glass); }
+        .btn-reset:hover { background: rgba(100, 116, 139, 0.35); }
+        .btn-group { display: flex; gap: 8px; }
+        .btn-group .btn { flex: 1; }
+
+        /* ── Inputs ── */
+        .input-group { display: flex; flex-direction: column; gap: 5px; }
+        .input-group label {
+            font-size: 0.78rem;
+            font-weight: 500;
+            color: var(--text-secondary);
+        }
+        .input-group input, .input-group select {
+            background: rgba(30, 41, 59, 0.6);
+            border: 1px solid var(--border-glass);
+            border-radius: var(--radius-sm);
+            padding: 8px 12px;
+            color: var(--text-primary);
+            font-family: inherit;
+            font-size: 0.85rem;
+            outline: none;
+            transition: var(--transition);
+        }
+        .input-group input:focus { border-color: var(--accent-blue); box-shadow: 0 0 0 3px rgba(59,130,246,0.15); }
+        .slider-val { font-size: 0.78rem; color: var(--accent-cyan); font-weight: 600; }
+        input[type="range"] {
+            -webkit-appearance: none; width: 100%; height: 6px;
+            background: rgba(59, 130, 246, 0.2); border-radius: 3px; outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
+            background: var(--accent-blue); cursor: pointer; border: 2px solid #fff;
+            box-shadow: 0 0 8px rgba(59,130,246,0.5);
+        }
+
+        /* ── Main Content ── */
+        .main-content {
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            overflow-y: auto;
+        }
+
+        /* ── Stat Cards ── */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 16px;
+        }
+        .stat-card {
+            background: var(--bg-glass);
+            backdrop-filter: blur(16px);
+            border: 1px solid var(--border-glass);
+            border-radius: var(--radius);
+            padding: 20px;
+            transition: var(--transition);
+        }
+        .stat-card:hover { border-color: rgba(59,130,246,0.4); box-shadow: var(--shadow-glow); transform: translateY(-2px); }
+        .stat-card .stat-label { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); margin-bottom: 8px; }
+        .stat-card .stat-value { font-size: 1.8rem; font-weight: 800; letter-spacing: -0.03em; }
+        .stat-card .stat-sub { font-size: 0.75rem; color: var(--text-secondary); margin-top: 4px; }
+        .val-blue { color: var(--accent-blue); }
+        .val-green { color: var(--accent-green); }
+        .val-orange { color: var(--accent-orange); }
+        .val-cyan { color: var(--accent-cyan); }
+        .val-purple { color: var(--accent-purple); }
+        .val-red { color: var(--accent-red); }
+
+        /* ── Chart Panels ── */
+        .chart-panel {
+            background: var(--bg-glass);
+            backdrop-filter: blur(16px);
+            border: 1px solid var(--border-glass);
+            border-radius: var(--radius);
+            padding: 20px;
+            transition: var(--transition);
+        }
+        .chart-panel:hover { border-color: rgba(59,130,246,0.3); }
+        .chart-panel h2 { font-size: 0.95rem; font-weight: 700; margin-bottom: 16px; color: var(--text-primary); }
+        .chart-container { position: relative; width: 100%; height: 280px; }
+        .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+
+        /* ── Events Log ── */
+        .events-panel {
+            background: var(--bg-glass);
+            backdrop-filter: blur(16px);
+            border: 1px solid var(--border-glass);
+            border-radius: var(--radius);
+            padding: 20px;
+            max-height: 350px;
+            overflow-y: auto;
+        }
+        .events-panel h2 { font-size: 0.95rem; font-weight: 700; margin-bottom: 12px; }
+        .event-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 14px;
+            border-radius: var(--radius-sm);
+            margin-bottom: 6px;
+            background: rgba(15, 23, 42, 0.5);
+            border: 1px solid transparent;
+            transition: var(--transition);
+            animation: fadeIn 0.4s ease;
+        }
+        .event-item:hover { border-color: var(--border-glass); }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+        .event-badge {
+            padding: 3px 10px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap;
+        }
+        .event-badge.scale-up { background: rgba(16,185,129,0.15); color: var(--accent-green); }
+        .event-badge.scale-down { background: rgba(245,158,11,0.15); color: var(--accent-orange); }
+        .event-badge.emergency { background: rgba(239,68,68,0.15); color: var(--accent-red); }
+        .event-source { font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; }
+        .event-source.model { background: rgba(139,92,246,0.15); color: var(--accent-purple); }
+        .event-source.rule { background: rgba(6,182,212,0.15); color: var(--accent-cyan); }
+        .event-time { font-size: 0.78rem; color: var(--text-muted); font-weight: 500; white-space: nowrap; }
+        .event-details { font-size: 0.8rem; color: var(--text-secondary); flex: 1; }
+        .event-instances { font-size: 0.82rem; font-weight: 700; white-space: nowrap; }
+
+        .no-events { color: var(--text-muted); font-size: 0.85rem; text-align: center; padding: 24px; }
+
+        /* ── Scrollbar ── */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(100,116,139,0.3); border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(100,116,139,0.5); }
+
+        /* ── Responsive ── */
+        @media (max-width: 900px) {
+            .dashboard { grid-template-columns: 1fr; }
+            .sidebar { flex-direction: row; flex-wrap: wrap; border-right: none; border-bottom: 1px solid var(--border-glass); }
+            .charts-row { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+
+<!-- Header -->
+<header class="app-header">
+    <h1>☁️ Cloud Autoscaling Dashboard</h1>
+    <div id="statusBadge" class="header-badge badge-stopped">
+        <span class="badge-dot"></span>
+        <span id="statusText">Stopped</span>
+    </div>
+</header>
+
+<!-- Dashboard -->
+<div class="dashboard">
+
+    <!-- Sidebar Controls -->
+    <aside class="sidebar">
+        <div class="sidebar-section">
+            <h3>Simulation Controls</h3>
+            <div class="btn-group">
+                <button id="btnStart" class="btn btn-start" onclick="startSim()">▶ Start</button>
+                <button id="btnStop" class="btn btn-stop" onclick="stopSim()">⏹ Stop</button>
+            </div>
+            <button class="btn btn-reset" onclick="resetSim()">↻ Reset</button>
+        </div>
+
+        <div class="sidebar-section">
+            <h3>Speed</h3>
+            <div class="input-group">
+                <label>Simulation Speed: <span id="speedVal" class="slider-val">10x</span></label>
+                <input type="range" id="speedSlider" min="1" max="100" value="10" oninput="updateSpeed(this.value)" />
+            </div>
+        </div>
+
+        <div class="sidebar-section">
+            <h3>Instance Config</h3>
+            <div class="input-group">
+                <label>Initial Instances</label>
+                <input type="number" id="initInstances" value="5" min="1" max="50" />
+            </div>
+            <div class="input-group">
+                <label>Min Instances</label>
+                <input type="number" id="minInstances" value="1" min="1" max="50" />
+            </div>
+            <div class="input-group">
+                <label>Max Instances</label>
+                <input type="number" id="maxInstances" value="20" min="1" max="100" />
+            </div>
+        </div>
+
+        <div class="sidebar-section">
+            <h3>Rule Thresholds</h3>
+            <div class="input-group">
+                <label>CPU High (Scale Up)</label>
+                <input type="number" id="ruleHighCpu" value="0.75" min="0" max="1" step="0.05" />
+            </div>
+            <div class="input-group">
+                <label>CPU Low (Scale Down)</label>
+                <input type="number" id="ruleLowCpu" value="0.25" min="0" max="1" step="0.05" />
+            </div>
+            <div class="input-group">
+                <label>Emergency Failure Rate</label>
+                <input type="number" id="ruleEmergencyFr" value="0.25" min="0" max="1" step="0.05" />
+            </div>
+            <button class="btn btn-reset" onclick="applyRules()" style="margin-top:4px;">Apply Rules</button>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+
+        <!-- Stats Row -->
+        <div class="stats-grid" id="statsGrid">
+            <div class="stat-card"><div class="stat-label">Sim Hour</div><div class="stat-value val-blue" id="statHour">0</div><div class="stat-sub" id="statTimestamp">—</div></div>
+            <div class="stat-card"><div class="stat-label">Instances</div><div class="stat-value val-green" id="statInstances">0</div><div class="stat-sub">Active cloud instances</div></div>
+            <div class="stat-card"><div class="stat-label">Avg CPU</div><div class="stat-value val-cyan" id="statCpu">0%</div><div class="stat-sub">Current utilization</div></div>
+            <div class="stat-card"><div class="stat-label">Failure Rate</div><div class="stat-value val-orange" id="statFr">0.00</div><div class="stat-sub">Actual</div></div>
+            <div class="stat-card"><div class="stat-label">Predicted FR</div><div class="stat-value val-purple" id="statPredFr">0.00</div><div class="stat-sub">XGBoost model</div></div>
+            <div class="stat-card"><div class="stat-label">Scaling Events</div><div class="stat-value val-red" id="statEvents">0</div><div class="stat-sub">Total triggers</div></div>
+        </div>
+
+        <!-- Charts Row -->
+        <div class="charts-row">
+            <div class="chart-panel">
+                <h2>📊 CPU & Failure Rate Over Time</h2>
+                <div class="chart-container"><canvas id="metricsChart"></canvas></div>
+            </div>
+            <div class="chart-panel">
+                <h2>🔄 Model vs Rule: Instance Suggestions</h2>
+                <div class="chart-container"><canvas id="comparisonChart"></canvas></div>
+            </div>
+        </div>
+
+        <!-- Events Log -->
+        <div class="events-panel">
+            <h2>📋 Scaling Events Log</h2>
+            <div id="eventsLog"><div class="no-events">No scaling events yet. Start the simulation to begin.</div></div>
+        </div>
+
+    </main>
+</div>
+
+<script>
+const API_BASE = 'http://localhost:8000';
+const WS_URL = 'ws://localhost:8000/ws/simulation';
+let ws = null;
+let metricsChart = null;
+let comparisonChart = null;
+let eventCount = 0;
+
+// ── Charts Setup ──
+function initCharts() {
+    const chartOpts = {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 300 },
+        scales: {
+            x: { ticks: { color: '#64748b', maxTicksLimit: 15, font: { size: 10 } }, grid: { color: 'rgba(99,117,155,0.12)' } },
+            y: { ticks: { color: '#64748b', font: { size: 10 } }, grid: { color: 'rgba(99,117,155,0.12)' } }
+        },
+        plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 }, usePointStyle: true, pointStyle: 'circle' } } }
+    };
+
+    metricsChart = new Chart(document.getElementById('metricsChart'), {
+        type: 'line',
+        data: {
+            labels: [],
+            datasets: [
+                { label: 'Avg CPU', data: [], borderColor: '#06b6d4', backgroundColor: 'rgba(6,182,212,0.1)', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2 },
+                { label: 'Actual FR', data: [], borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.08)', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2 },
+                { label: 'Predicted FR', data: [], borderColor: '#8b5cf6', backgroundColor: 'rgba(139,92,246,0.08)', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2, borderDash: [5,3] },
+            ]
+        },
+        options: chartOpts
+    });
+
+    const compOpts = JSON.parse(JSON.stringify(chartOpts));
+    comparisonChart = new Chart(document.getElementById('comparisonChart'), {
+        type: 'line',
+        data: {
+            labels: [],
+            datasets: [
+                { label: 'Actual', data: [], borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 },
+                { label: 'Model Suggested', data: [], borderColor: '#8b5cf6', tension: 0.3, pointRadius: 0, borderWidth: 2, borderDash: [6,3] },
+                { label: 'Rule Suggested', data: [], borderColor: '#06b6d4', tension: 0.3, pointRadius: 0, borderWidth: 2, borderDash: [3,3] },
+            ]
+        },
+        options: compOpts
+    });
+}
+
+// ── Update UI from a tick ──
+function processTick(d) {
+    // Stats
+    document.getElementById('statHour').textContent = d.sim_hour;
+    document.getElementById('statTimestamp').textContent = d.timestamp || `Hour ${d.sim_hour}`;
+    document.getElementById('statInstances').textContent = d.instance_count;
+    document.getElementById('statCpu').textContent = (d.avg_cpu * 100).toFixed(1) + '%';
+    document.getElementById('statFr').textContent = d.actual_failure_rate.toFixed(4);
+    document.getElementById('statPredFr').textContent = d.predicted_failure_rate.toFixed(4);
+
+    // Charts
+    const label = 'H' + d.sim_hour;
+    const MAX_POINTS = 120;
+
+    // Metrics chart
+    metricsChart.data.labels.push(label);
+    metricsChart.data.datasets[0].data.push(d.avg_cpu);
+    metricsChart.data.datasets[1].data.push(d.actual_failure_rate);
+    metricsChart.data.datasets[2].data.push(d.predicted_failure_rate);
+    if (metricsChart.data.labels.length > MAX_POINTS) {
+        metricsChart.data.labels.shift();
+        metricsChart.data.datasets.forEach(ds => ds.data.shift());
+    }
+    metricsChart.update('none');
+
+    // Comparison chart
+    comparisonChart.data.labels.push(label);
+    comparisonChart.data.datasets[0].data.push(d.instance_count);
+    comparisonChart.data.datasets[1].data.push(d.model_suggested);
+    comparisonChart.data.datasets[2].data.push(d.rule_suggested);
+    if (comparisonChart.data.labels.length > MAX_POINTS) {
+        comparisonChart.data.labels.shift();
+        comparisonChart.data.datasets.forEach(ds => ds.data.shift());
+    }
+    comparisonChart.update('none');
+
+    // Scaling event
+    if (d.scaling_event) {
+        eventCount++;
+        document.getElementById('statEvents').textContent = eventCount;
+        addEventToLog(d.scaling_event);
+    }
+}
+
+function addEventToLog(ev) {
+    const log = document.getElementById('eventsLog');
+    if (log.querySelector('.no-events')) log.innerHTML = '';
+
+    const actionClass = ev.action === 'emergency_scale_up' ? 'emergency' : (ev.action === 'scale_up' ? 'scale-up' : 'scale-down');
+    const sourceClass = ev.source === 'model' ? 'model' : 'rule';
+    const arrow = ev.to_instances > ev.from_instances ? '↑' : '↓';
+
+    const item = document.createElement('div');
+    item.className = 'event-item';
+    item.innerHTML = `
+        <span class="event-time">H${ev.hour}</span>
+        <span class="event-badge ${actionClass}">${ev.action.replace('_',' ')}</span>
+        <span class="event-source ${sourceClass}">${ev.source}</span>
+        <span class="event-details">${ev.details || ''}</span>
+        <span class="event-instances">${ev.from_instances} ${arrow} ${ev.to_instances}</span>
+    `;
+    log.prepend(item);
+
+    // Keep max 100 events in DOM
+    while (log.children.length > 100) log.removeChild(log.lastChild);
+}
+
+// ── WebSocket ──
+function connectWS() {
+    if (ws) { try { ws.close(); } catch(e){} }
+    ws = new WebSocket(WS_URL);
+    ws.onmessage = (e) => {
+        try { processTick(JSON.parse(e.data)); } catch(err) { console.error('WS parse error:', err); }
+    };
+    ws.onopen = () => setStatus(true);
+    ws.onclose = () => {};
+    ws.onerror = (err) => console.error('WS error:', err);
+}
+
+// ── API calls ──
+async function startSim() {
+    // Apply config first
+    await fetch(API_BASE + '/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            speed_multiplier: parseFloat(document.getElementById('speedSlider').value),
+            initial_instances: parseInt(document.getElementById('initInstances').value),
+            min_instances: parseInt(document.getElementById('minInstances').value),
+            max_instances: parseInt(document.getElementById('maxInstances').value),
+        })
+    });
+    await applyRules();
+
+    // Reset charts
+    resetCharts();
+
+    // Connect WS
+    connectWS();
+
+    // Start
+    await fetch(API_BASE + '/api/simulation/start', { method: 'POST' });
+    setStatus(true);
+}
+
+async function stopSim() {
+    await fetch(API_BASE + '/api/simulation/stop', { method: 'POST' });
+    setStatus(false);
+}
+
+function resetSim() {
+    stopSim();
+    resetCharts();
+    eventCount = 0;
+    document.getElementById('statHour').textContent = '0';
+    document.getElementById('statTimestamp').textContent = '—';
+    document.getElementById('statInstances').textContent = '0';
+    document.getElementById('statCpu').textContent = '0%';
+    document.getElementById('statFr').textContent = '0.00';
+    document.getElementById('statPredFr').textContent = '0.00';
+    document.getElementById('statEvents').textContent = '0';
+    document.getElementById('eventsLog').innerHTML = '<div class="no-events">No scaling events yet. Start the simulation to begin.</div>';
+}
+
+function resetCharts() {
+    [metricsChart, comparisonChart].forEach(c => {
+        c.data.labels = [];
+        c.data.datasets.forEach(ds => ds.data = []);
+        c.update('none');
+    });
+}
+
+async function applyRules() {
+    const rules = [
+        { rule_name: 'high_cpu', rule_threshold: parseFloat(document.getElementById('ruleHighCpu').value) },
+        { rule_name: 'low_cpu', rule_threshold: parseFloat(document.getElementById('ruleLowCpu').value) },
+        { rule_name: 'emergency_failure_rate', rule_threshold: parseFloat(document.getElementById('ruleEmergencyFr').value) },
+    ];
+    for (const r of rules) {
+        await fetch(API_BASE + '/api/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(r)
+        });
+    }
+}
+
+function updateSpeed(val) {
+    document.getElementById('speedVal').textContent = val + 'x';
+    fetch(API_BASE + '/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ speed_multiplier: parseFloat(val) })
+    });
+}
+
+function setStatus(running) {
+    const badge = document.getElementById('statusBadge');
+    const text = document.getElementById('statusText');
+    if (running) {
+        badge.className = 'header-badge badge-running';
+        text.textContent = 'Running';
+    } else {
+        badge.className = 'header-badge badge-stopped';
+        text.textContent = 'Stopped';
+    }
+}
+
+// ── Init ──
+document.addEventListener('DOMContentLoaded', initCharts);
+</script>
+</body>
+</html>

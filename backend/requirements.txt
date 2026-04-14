@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+simpy
+scikit-learn
+xgboost
+joblib
+pandas
+numpy
+websockets
